@@ -380,6 +380,10 @@ def run() -> int:
                               ("THREADS_APP_SECRET", app_secret),
                               ("DISCORD_WEBHOOK_URL", webhook_url)) if not v]
     if missing:
+        if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+            # 還沒設定完成時，定時執行先安靜跳過，不要每 30 分鐘寄失敗通知
+            gh_warning("GitHub Secrets 還沒填完（" + "、".join(missing) + "），這次先跳過。")
+            return 0
         raise FatalError("GitHub Secrets 還沒填：" + "、".join(missing))
     if not webhook_url.startswith("https://"):
         raise FatalError("DISCORD_WEBHOOK_URL 看起來不是 webhook 網址（應該以 https:// 開頭）。")

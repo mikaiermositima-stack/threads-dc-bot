@@ -1,0 +1,75 @@
+name: Threads 轉貼到 Discord
+
+on:
+  schedule:
+    # 每 30 分鐘檢查一次（GitHub 的時間是 UTC；排程常會晚幾分鐘才跑）
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+    inputs:
+      post_latest:
+        description: "測試：把最新一篇貼到 Discord（就算已經貼過）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # 只用來把「貼過哪些」的紀錄存到 bot-state 分支
+
+concurrency:
+  group: threads-to-discord
+  cancel-in-progress: false
+
+jobs:
+  forward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 取得程式
+        uses: actions/checkout@v4
+
+      - name: 取出上次的紀錄
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin bot-state >/dev/null 2>&1; then
+            git fetch --depth=1 origin bot-state
+            git worktree add --detach state FETCH_HEAD
+          else
+            git worktree add --detach state
+            cd state
+            git checkout --orphan bot-state
+            git rm -rfq .
+          fi
+
+      - name: 安裝 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安裝套件
+        run: pip install --disable-pip-version-check -q "cryptography>=42,<47"
+
+      - name: 檢查新貼文並轉貼
+        env:
+          THREADS_ACCESS_TOKEN: ${{ secrets.THREADS_ACCESS_TOKEN }}
+          THREADS_APP_SECRET: ${{ secrets.THREADS_APP_SECRET }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_MESSAGE: ${{ vars.DISCORD_MESSAGE }}
+          DISCORD_EMBED_TITLE: ${{ vars.DISCORD_EMBED_TITLE }}
+          INCLUDE_REPOSTS: ${{ vars.INCLUDE_REPOSTS }}
+          INCLUDE_QUOTES: ${{ vars.INCLUDE_QUOTES }}
+          STATE_FILE: state/state.json
+          POST_LATEST: ${{ inputs.post_latest }}
+        run: python bot/threads_to_discord.py
+
+      - name: 存下這次的紀錄
+        if: always()
+        run: |
+          cd state
+          [ -f state.json ] || exit 0
+          git add state.json
+          if git diff --cached --quiet; then
+            echo "紀錄沒有變。"
+            exit 0
+          fi
+          git commit -qm "更新轉貼紀錄"
+          git push -q origin HEAD:refs/heads/bot-state
